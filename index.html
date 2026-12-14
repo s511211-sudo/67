@@ -47,6 +47,7 @@ select,input{font:15px var(--body);color:var(--ink);background:var(--bg);border:
 .plot.dead.pick{filter:none;outline:3px solid var(--accent);cursor:pointer}
 .rg{display:grid;grid-template-columns:repeat(4,22px);grid-auto-rows:22px;gap:3px;justify-content:center}
 .rg span{border:1px solid var(--line);border-radius:3px}.rg .x{background:var(--accent)}
+.draws{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin:8px 0}.draws .rg{grid-template-columns:repeat(4,16px);grid-auto-rows:16px;gap:2px}
 .plot.hit{animation:hit .7s}
 @keyframes hit{0%,60%{transform:scale(1.15);background:var(--accent)}}
 .mine{width:100%;max-width:300px;margin:0 auto}
@@ -224,13 +225,14 @@ P2P.onchange=()=>{if(screen!=='local')render()};
 
 const SEASONS=[['冬','#47688a','#9dbfe0'],['春','#3f6f4a','#83b98c'],['夏','#1d7378','#6cc4c8'],['秋','#93601a','#e0ac55']];
 const DIS={cold:['寒害','🥶'],dry:['旱災','☀️'],pest:['蟲害','🐛'],ty:['颱風','🌀']};
-const SCHED=[[['cold'],['cold'],['dry']],[['pest'],['dry'],['pest']],[['dry'],['ty'],['pest','ty']],[['ty'],['pest'],['cold']]];
+/* 冬寒害、春旱災、夏颱風＋蟲害、秋颱風；每回合各判定一次 */
+const SCHED=[['cold'],['dry'],['ty','pest'],['ty']].map(d=>[d,d,d]);
 /* 十張災害分布卡；蟲害固定打四角 */
 const RANGE=[[2,8,0],[9,15,7],[15,12,3],[14,6,1],[2,6,11],[0,1,10],[2,13,5],[8,7,11],[4,13,12],[5,11,9]];
 const CORNERS=[0,3,12,15];
-const CARDS={dog:['守衛狗','🐕',5,'擋下一次對手的迫害'],duck:['稻間鴨','🦆',12,'本季擋蟲害'],cloth:['防寒布','🧣',10,'本季擋寒害'],
-water:['給水器','💧',12,'本季擋旱災'],net:['罩網','🥅',6,'本季擋蟲害和旱災'],chem:['化學肥料','🧪',10,'1 格受災格立即復耕，該格收成價少 1'],
-org:['有機肥料','🍂',10,'1 格受災格 2 回合後復耕，價格不變（只有第 1 回合來得及）'],stomp:['踩爆鄰居的田','🦶',5,'毀掉左或右鄰居 1 格作物']};
+const CARDS={dog:['守衛狗','🐕',5,'擋下一次對手的迫害'],duck:['稻間鴨','🦆',12,'擋 1 次蟲害'],cloth:['防寒布','🧣',10,'擋 1 次寒害'],
+water:['給水器','💧',12,'擋 1 次旱災'],net:['罩網','🥅',6,'擋 1 次蟲害或旱災'],chem:['化學肥料','🧪',10,'1 格受災格立即復耕，該格收成價少 1'],
+org:['有機肥料','🍂',10,'1 格受災格 2 回合後復耕，價格不變（只有第 1 回合來得及）'],stomp:['踩爆別人的田','🦶',5,'毀掉任一位對手 1 格作物']};
 const BLOCK={pest:['duck','net'],cold:['cloth'],dry:['water','net'],ty:[]};
 const CASH=5,RICE=2,NEED=8,FINE=7;
 const BOTS=['阿土伯','春嬌','志明','阿珠','水旺','美玉'];
@@ -259,17 +261,16 @@ function newGame(){
 function newSeason(){
   G.deck=[];for(const k in CARDS)for(let i=0;i<CARDS[k][2];i++)G.deck.push(k);
   shuffle(G.deck);G.pile=[];G.round=0;G.turn=0;G.seen=-1;G.ty=0;
-  G.p.forEach(p=>{p.prot={};p.hand=[];p.wait=[];p.f=Array(16).fill('r')});
-  G.phase='sow';G.sower=0;prepSow();
+  G.p.forEach(p=>{p.prot={};p.hand=[];p.wait=[]});
+  if(G.season===0){G.p.forEach(p=>p.f=Array(16).fill('r'));G.phase='sow';G.sower=0;prepSow()}
+  else{G.p.forEach(p=>p.f=p.f.map(v=>v[0].toLowerCase()));finishSow()} /* 受災的田恢復，仍種原本的作物 */
 }
 function nextSeason(){if(G.season<3){G.season++;newSeason()}else G.phase='end'}
-/* 電腦的播種：收稻季留 9 株稻，只收經濟作物的季節也一樣（購糧檢查每季時） */
+/* 電腦只播種一次，要撐過春秋的稻米檢查 */
 function botCash(p){
-  if(p.cashPlan!==undefined)return Math.min(cap(),p.cashPlan);
-  const checks=G.c.buy==='all'||G.season%2===1;
-  return checks?Math.min(cap(),6+rnd(3)):cap();
+  return Math.min(cap(),p.cashPlan!==undefined?p.cashPlan:6+rnd(3));
 }
-const risk=j=>RANGE.filter(r=>r.includes(j)).length+(CORNERS.includes(j)?3:0);
+const risk=j=>SCHED.flatMap(s=>s[0]).reduce((a,d)=>a+(d==='pest'?(CORNERS.includes(j)?1:0):RANGE.filter(r=>r.includes(j)).length/10),0);
 function botSow(p){
   let order=shuffle([...Array(16).keys()]);
   if(!p.randomPlace)order.sort((a,b)=>risk(a)-risk(b));
@@ -292,7 +293,7 @@ function prepSow(){
 }
 function finishSow(){
   G.p.forEach(p=>p.hand=draw(5));
-  log(`${SEASONS[G.season][0]}季播種完成，每人抽 5 張牌`);
+  log(`${SEASONS[G.season][0]}季${G.season?'沿用原本的播種':'播種完成'}，每人抽 5 張牌`);
   startRound();
 }
 function draw(n){const out=[];while(out.length<n){if(!G.deck.length){G.deck=shuffle(G.pile);G.pile=[]}if(!G.deck.length)break;out.push(G.deck.pop())}return out}
@@ -309,11 +310,13 @@ function roll(){
   setTimeout(()=>{
     ui.rolling=false;const v=1+rnd(8),d=SCHED[G.season][G.round][G.di];G.roll=v;G.report=[];G.range=null;ui.hit=[];
     if(v>=6){
-      const no=d==='pest'?0:1+rnd(10),cells=d==='pest'?CORNERS:RANGE[no-1];
-      G.range={no,cells};if(d==='ty')G.ty++;
+      /* 蟲害固定四角；其他災害每人各抽一張分布卡（不重複） */
+      const each=d==='pest'?null:shuffle([...RANGE.keys()]).slice(0,G.p.length).map(k=>({no:k+1,cells:RANGE[k]}));
+      G.range=each?{each}:{cells:CORNERS};if(d==='ty')G.ty++;
       G.p.forEach((p,i)=>{
-        const safe=BLOCK[d].find(k=>p.prot[k]);
-        G.report.push(safe?`${p.name}：${CARDS[safe][0]}擋下了`:`${p.name}：損失 ${destroy(i,cells)} 株`);
+        const safe=BLOCK[d].find(k=>p.prot[k]),cells=each?each[i].cells:CORNERS;
+        if(safe&&--p.prot[safe]<=0)delete p.prot[safe];
+        G.report.push(safe?`${p.name}：用掉 1 張${CARDS[safe][0]}，擋下了`:`${p.name}：${each?`抽到 ${each[i].no} 號，`:''}損失 ${destroy(i,cells)} 株`);
       });
     }
     log(`${DIS[d][0]}擲出 ${v}，${v>=6?'成災':'平安'}`);render();
@@ -326,27 +329,27 @@ function afterRoll(){
 }
 function beginTurn(){Object.assign(ui,{mode:1,sel:[],rolling:false,target:''});G.done=0;G.step=0}
 
-const neighbors=i=>{const n=G.p.length;return [...new Set([(i+n-1)%n,(i+1)%n])]};
+const foes=i=>G.p.map((p,j)=>j).filter(j=>j!==i);
 const crops=p=>p.f.filter(alive).length;
 function playable(i,k){
   const p=G.p[i];
-  if(k==='stomp')return neighbors(i).some(j=>crops(G.p[j]));
+  if(k==='stomp')return foes(i).some(j=>crops(G.p[j]));
   if(k==='chem')return deadCells(p).length>0;
   if(k==='org')return G.round===0&&deadCells(p).length>0;
-  return !p.prot[k];
+  return true;
 }
 function useCard(i,idx,target){
   const p=G.p[i],k=p.hand.splice(idx,1)[0];G.pile.push(k);
   if(k==='stomp'){
     const t=G.p[target];
-    if(t.prot.dog){delete t.prot.dog;log(`${p.name}想踩${t.name}的田，被守衛狗趕走`)}
+    if(t.prot.dog){if(--t.prot.dog<=0)delete t.prot.dog;log(`${p.name}想踩${t.name}的田，被守衛狗趕走`)}
     else{
       const of=c=>shuffle(t.f.map((v,j)=>v[0]===c?j:-1).filter(j=>j>=0));
       destroy(target,[...of('c'),...of('r')].slice(0,1));log(`${p.name}踩爆了${t.name}的 1 格田`);
     }
   }else if(k==='chem'){p.f[target]=p.f[target][0].toLowerCase()+'-';log(`${p.name}用化肥救回 1 格`)}
   else if(k==='org'){p.wait.push({j:target,at:G.round+2});log(`${p.name}對 1 格施有機肥`)}
-  else{p.prot[k]=true;log(`${p.name}使出${CARDS[k][0]}`)}
+  else{p.prot[k]=(+p.prot[k]||0)+1;log(`${p.name}使出${CARDS[k][0]}`)}
 }
 function toss(i,idxs){const p=G.p[i];idxs.sort((a,b)=>b-a).forEach(x=>G.pile.push(p.hand.splice(x,1)[0]))}
 function endTurn(){
@@ -373,7 +376,7 @@ function usefulness(i,k){
   const p=G.p[i];
   if((p.ban&&p.ban[k])||!playable(i,k))return 0;
   const ahead=SCHED[G.season].slice(G.round+1).flat();
-  const need=d=>ahead.includes(d)&&!BLOCK[d].some(c=>p.prot[c]);
+  const need=d=>ahead.filter(x=>x===d).length>BLOCK[d].reduce((a,c)=>a+(+p.prot[c]||0),0);
   if(k==='cloth')return need('cold')?6:0;
   if(k==='water')return need('dry')?6:0;
   if(k==='duck')return need('pest')?6:0;
@@ -384,7 +387,7 @@ function usefulness(i,k){
     return riceShort?9:cashDead?(k==='org'?8:7):G.season%2===1?3:0;
   }
   if(k==='stomp')return 5;
-  return 2;
+  return p.prot.dog?0:2;
 }
 function fertTarget(p){
   const d=deadCells(p);
@@ -398,7 +401,7 @@ function botTurn(){
   let used=0;
   while(used<2){
     const b=best();if(!b||b.v<=0)break;
-    const t=b.k==='stomp'?neighbors(i).filter(j=>crops(G.p[j])).sort((a,c)=>worth(G.p[c])-worth(G.p[a]))[0]:fertTarget(p);
+    const t=b.k==='stomp'?foes(i).filter(j=>crops(G.p[j])).sort((a,c)=>worth(G.p[c])-worth(G.p[a]))[0]:fertTarget(p);
     useCard(i,b.x,t);used++;
   }
   if(used)p.hand.push(...draw(used));
@@ -431,7 +434,7 @@ function fieldHTML(i,big,field){
     return act?`<button class="plot ${cls} ${act==='cell'?'pick':''}" data-a="${act}" data-i="${j}" aria-label="第${j+1}格 ${label}">${e}</button>`:`<span class="plot ${cls}" title="${label}">${e}</span>`;
   }).join('')}</div>`;
 }
-const protTags=p=>Object.keys(p.prot).map(k=>`<span title="${CARDS[k][0]}">${CARDS[k][1]}</span>`).join('');
+const protTags=p=>Object.keys(p.prot).map(k=>`<span title="${CARDS[k][0]}">${CARDS[k][1]}${p.prot[k]>1?'×'+p.prot[k]:''}</span>`).join('');
 function almanac(){
   return `<div class="almanac" aria-label="四季災害曆">${SCHED.map((s,a)=>`<div><b>${SEASONS[a][0]}</b><div class="rounds">${s.map((r,b)=>{
     const c=!G?'':a<G.season||(a===G.season&&b<G.round)?'past':a===G.season&&b===G.round&&G.phase!=='sow'?'on':'';
@@ -439,12 +442,13 @@ function almanac(){
 }
 function rulesHTML(){
   return `<details class="panel" id="rules" ${ui.rules?'open':''}><summary>規則與卡牌</summary>
-  <div>冬→春→夏→秋，每季播種、抽 5 張牌、進行 3 回合後收成。四季後金幣最多者勝。</div>
-  <div>每回合先判定災害：起始玩家擲八面骰，6 以上成災。寒害、旱災、颱風抽分布卡毀 3 格；蟲害毀四角。</div>
+  <div>冬→春→夏→秋，開局播種一次，位置四季不變。每季抽 5 張牌、進行 3 回合後收成；受災的田到下一季恢復。四季後金幣最多者勝。</div>
+  <div>冬季寒害、春季旱災、夏季颱風和蟲害、秋季颱風。</div>
+  <div>每回合先判定災害：起始玩家擲八面骰，6 以上成災。寒害、旱災、颱風由每人各抽一張分布卡，毀自己田裡 3 格；蟲害毀四角。</div>
   <div>冬、夏收經濟作物；春、秋收經濟與稻米。經濟作物 5 金幣、稻米 2 金幣。稻米不足 8 株，每株付 7 金幣補足。本季每發生一次颱風，收成價各加 1。</div>
   <div>出牌三選一：① 出最多 2 張再補牌　② 丟最多 3 張再補牌　③ 丟 1 抽 1，再出 1 抽 1。</div>
   <table>${Object.values(CARDS).map(c=>`<tr><td>${c[1]} ${c[0]} ×${c[2]}</td><td>${c[3]}</td></tr>`).join('')}</table>
-  <div class="mute">暫定：災害曆、防治效果持續到季末、購糧檢查時機（可在開局調整）、踩田優先踩經濟作物。「傷害」卡沒有寫效果，未放入牌庫。</div></details>`;
+  <div class="mute">每張防災卡擋一次災害就用掉。<br>暫定：沒用到的防災卡季末清掉、購糧檢查時機（可在開局調整）、踩田優先踩經濟作物。「傷害」卡沒有寫效果，未放入牌庫。</div></details>`;
 }
 const nOptions=v=>[4,5,6].map(x=>`<option value="${x}" ${x===v?'selected':''}>${x}</option>`).join('');
 const buyOptions=v=>`<option value="all" ${v==='all'?'selected':''}>每季收成都檢查</option><option value="grain" ${v==='grain'?'selected':''}>只在春、秋檢查</option>`;
@@ -474,15 +478,16 @@ function gameHTML(v){
   const mine=(field)=>me<0?'':`<div class="mine"><div class="row" style="justify-content:space-between"><b>${esc(G.p[me].name)}的田　${G.p[me].score} 金幣</b><span>${protTags(G.p[me])}</span></div>${fieldHTML(me,v.canSow||v.canPlay,field)}</div>`;
   if(G.phase==='sow'){
     if(v.canSow){
-      const f=v.field,c=f.filter(x=>x==='c').length,both=G.season%2===1;
-      body=mine(f)+`<section class="panel"><div>點農地切換 🌾 稻米（2 金幣）與 🌸 經濟作物（5 金幣）。本季收${both?'經濟作物和稻米':'經濟作物'}。</div>
-        <div class="mute">稻米 ${16-c} 株，經濟作物 ${c} / ${cap()} 株。四個角落會被蟲害打到。</div>
-        ${(G.c.buy==='all'||both)&&16-c<NEED?`<div class="alert">稻米不到 8 株，收成時要付 ${(NEED-16+c)*FINE} 金幣購糧</div>`:''}
+      const f=v.field,c=f.filter(x=>x==='c').length;
+      body=mine(f)+`<section class="panel"><div>點農地切換 🌾 稻米（2 金幣）與 🌸 經濟作物（5 金幣）。只播種這一次，四季都照這個位置。冬、夏收經濟作物，春、秋加收稻米。</div>
+        <div class="mute">稻米 ${16-c} 株，經濟作物 ${c} / ${cap()} 株。夏季蟲害會打四個角落。</div>
+        ${16-c<NEED?`<div class="alert">稻米不到 8 株，每次購糧至少付 ${(NEED-16+c)*FINE} 金幣</div>`:''}
         <div class="row"><button data-a="allrice">全部種稻</button><button class="go" data-a="sown" ${pending?'disabled':''}>播種完成</button></div></section>`;
     }else body=`<section class="panel center"><b>等大家播種</b><div class="mute">${G.p.map((p,i)=>`${esc(p.name)}：${G.ready&&G.ready[i]?'好了':'播種中'}`).join('<br>')}</div></section>`;
   }else if(G.phase==='disaster'){
     const list=SCHED[G.season][G.round],d=list[G.di],who=G.p[G.start];
-    const card=G.range?`<div class="rg" aria-label="受災位置">${[...Array(16).keys()].map(j=>`<span class="${G.range.cells.includes(j)?'x':''}"></span>`).join('')}</div><div class="mute">${G.range.no?`分布卡 ${G.range.no} 號`:'蟲害固定打四角'}${d==='ty'?'。本季收成價加 1':''}</div>`:'';
+    const grid=cells=>`<div class="rg" aria-label="受災位置">${[...Array(16).keys()].map(k=>`<span class="${cells.includes(k)?'x':''}"></span>`).join('')}</div>`;
+    const card=!G.range?'':(G.range.each?`<div class="draws">${G.range.each.map((c,i)=>`<div><b>${esc(G.p[i].name)}</b>${grid(c.cells)}<div class="mute">${c.no} 號</div></div>`).join('')}</div>`:grid(G.range.cells)+'<div class="mute">蟲害固定打四角</div>')+(d==='ty'?'<div class="mute">本季收成價加 1</div>':'');
     body=`<section class="panel center"><h2>${DIS[d][1]} ${DIS[d][0]}判定${list.length>1?`（${G.di+1}/${list.length}）`:''}</h2>
       <div class="die ${ui.rolling?'roll':G.roll>=6?'bad':''}">${ui.rolling?'?':G.roll||'?'}</div>
       ${G.roll?`<div class="${G.roll>=6?'alert':''}">${G.roll>=6?'成災了！':'平安無事'}</div>${card}<div class="mute">${G.report.map(esc).join('<br>')}</div>${v.canRoll?`<button class="go" data-a="next" ${pending?'disabled':''}>繼續</button>`:'<div class="mute">等起始玩家或主持人按繼續</div>'}`
@@ -562,7 +567,7 @@ function turnHTML(i){
     const ok=k&&playable(i,k),none=!p.hand.some(c=>playable(i,c));
     btns=none?`<button class="go" data-a="dump" ${k?'':'disabled'}>沒有可出的牌，丟 1 張</button>`:`<button class="go" data-a="use" ${ok?'':'disabled'}>打出並結束回合</button>`;
   }
-  const targets=ui.target==='foe'?`<div class="row"><b>踩誰的田？</b>${neighbors(i).map(j=>`<button data-a="stomp" data-i="${j}" ${crops(G.p[j])?'':'disabled'}>${esc(G.p[j].name)}${G.p[j].prot.dog?' 🐕':''}</button>`).join('')}</div>`:ui.target==='cell'?'<div class="alert">在上面自己的田點一格 🥀 受災格</div>':'';
+  const targets=ui.target==='foe'?`<div class="row"><b>踩誰的田？</b>${foes(i).map(j=>`<button data-a="stomp" data-i="${j}" ${crops(G.p[j])?'':'disabled'}>${esc(G.p[j].name)}${G.p[j].prot.dog?' 🐕':''}</button>`).join('')}</div>`:ui.target==='cell'?'<div class="alert">在上面自己的田點一格 🥀 受災格</div>':'';
   return `<section class="panel"><div class="tabs">${tabs}</div><div class="hand">${hand}</div>
     <div class="mute" style="min-height:40px">${k?`<b>${CARDS[k][0]}</b>：${CARDS[k][3]}`:hint}</div>${targets}<div class="row">${btns}</div></section>`;
 }
@@ -613,7 +618,7 @@ function apply(m,s){
     if(m.t==='use'&&has&&(G.step===1||G.done<2)){
       const k=p.hand[x];
       if(!playable(s,k))return;
-      if(k==='stomp'&&!(neighbors(s).includes(m.target)&&crops(G.p[m.target])))return;
+      if(k==='stomp'&&!(foes(s).includes(m.target)&&crops(G.p[m.target])))return;
       if((k==='chem'||k==='org')&&!deadCells(p).includes(m.target))return;
       useCard(s,x,m.target);
       if(G.step){p.hand.push(...draw(1));endTurn();return}
@@ -710,7 +715,7 @@ function onTable(snap){
   if(screen==='online'){
     const before=tkey();
     G=T.stage==='game'?T.G:null;
-    if(G&&G.phase==='disaster'&&G.roll){ui.rolling=false;if(before!==tkey()&&G.range)G.range.cells.forEach(j=>G.p.forEach((p,i)=>{if(!alive(p.f[j]))ui.hit.push(i+':'+j)}))}
+    if(G&&G.phase==='disaster'&&G.roll){ui.rolling=false;if(before!==tkey()&&G.range)G.p.forEach((p,i)=>(G.range.each?G.range.each[i].cells:G.range.cells).forEach(j=>{if(!alive(p.f[j]))ui.hit.push(i+':'+j)}))}
   }
   if(pending&&T.ack&&T.ack[uid]>=pending.id)clearPending();
   render();
